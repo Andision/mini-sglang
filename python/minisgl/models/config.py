@@ -1,7 +1,28 @@
 from __future__ import annotations
-from dataclasses import dataclass
+
+from dataclasses import dataclass, field
 from typing import Any, Dict
+
 from transformers import PretrainedConfig
+
+
+def _extract_vision_kwargs(config: PretrainedConfig) -> Dict[str, Any]:
+    """Pull vision-language fields off a (possibly multimodal) top-level config.
+
+    Returns an empty dict for text-only configs.
+    """
+    vision_config = getattr(config, "vision_config", None)
+    if vision_config is None:
+        return {}
+    return {
+        "vision_config": vision_config,
+        "image_token_index": getattr(config, "image_token_index", -1),
+        "vision_feature_layer": getattr(config, "vision_feature_layer", -2),
+        "vision_feature_select_strategy": getattr(
+            config, "vision_feature_select_strategy", "default"
+        ),
+        "projector_hidden_act": getattr(config, "projector_hidden_act", "gelu"),
+    }
 
 
 @dataclass(frozen=True)
@@ -32,13 +53,32 @@ class ModelConfig:
     norm_topk_prob: bool
     model_type: str
     architectures: list[str]
+    # Architecture name used for model-class routing. For multimodal checkpoints
+    # this is the top-level arch (e.g. "LlavaForConditionalGeneration"); for
+    # plain text models it equals ``architectures``.
+    routing_architectures: list[str] = field(default_factory=list)
+    # Vision-language fields; only populated for multimodal checkpoints.
+    vision_config: PretrainedConfig | None = None
+    image_token_index: int = -1
+    vision_feature_layer: int = -2
+    vision_feature_select_strategy: str = "default"
+    projector_hidden_act: str = "gelu"
 
     @property
     def is_moe(self) -> bool:
         return "moe" in self.model_type
 
+    @property
+    def is_multimodal(self) -> bool:
+        return self.vision_config is not None
+
     @classmethod
     def from_hf(cls, config: PretrainedConfig) -> ModelConfig:
+        # Capture top-level (possibly multimodal) info BEFORE descending into
+        # text_config, since the descent overwrites ``architectures``.
+        top_architectures = getattr(config, "architectures", None)
+        vision_kwargs = _extract_vision_kwargs(config)
+
         if hasattr(config, "text_config") and config.text_config is not None:
             top = config
             config = config.text_config
@@ -47,7 +87,9 @@ class ModelConfig:
                     setattr(config, attr, getattr(top, attr))
 
         num_kv_heads = getattr(config, "num_key_value_heads", config.num_attention_heads)
-        head_dim = getattr(config, "head_dim", None) or config.hidden_size // config.num_attention_heads
+        head_dim = (
+            getattr(config, "head_dim", None) or config.hidden_size // config.num_attention_heads
+        )
         tie_word_embeddings = getattr(config, "tie_word_embeddings", False)
         model_type = getattr(config, "model_type", "llama")
         num_experts = getattr(config, "num_local_experts", getattr(config, "num_experts", 0))
@@ -84,4 +126,6 @@ class ModelConfig:
             norm_topk_prob=norm_topk_prob,
             model_type=model_type,
             architectures=architectures,
+            routing_architectures=(top_architectures or architectures),
+            **vision_kwargs,
         )

@@ -9,7 +9,21 @@ _MODEL_REGISTRY = {
     "Qwen3MoeForCausalLM": (".qwen3_moe", "Qwen3MoeForCausalLM"),
     "MistralForCausalLM": (".mistral", "MistralForCausalLM"),
     "Mistral3ForConditionalGeneration": (".mistral", "MistralForCausalLM"),
+    "LlavaForConditionalGeneration": (".llava", "LlavaForConditionalGeneration"),
 }
+
+# Architectures whose model class consumes the vision_tower.* / projector
+# weights. Other (text) architectures ignore those weights even when the
+# checkpoint is a VLM (e.g. loading Mistral3 as text-only).
+MULTIMODAL_ARCHS = {"LlavaForConditionalGeneration"}
+
+
+def is_registered(model_architecture: str) -> bool:
+    return model_architecture in _MODEL_REGISTRY
+
+
+def select_architecture(routing_architectures: list[str], fallback: str) -> str:
+    return next((a for a in routing_architectures if a in _MODEL_REGISTRY), fallback)
 
 
 def get_model_class(model_architecture: str, model_config: ModelConfig):
@@ -21,4 +35,4 @@ def get_model_class(model_architecture: str, model_config: ModelConfig):
     return model_cls(model_config)
 
 
-__all__ = ["get_model_class"]
+__all__ = ["get_model_class", "is_registered", "select_architecture", "MULTIMODAL_ARCHS"]

@@ -58,7 +58,15 @@ class LlamaModel(BaseOP):
         )
 
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
-        x = self.embed_tokens.forward(input_ids)
+        return self.forward_embeds(self.embed_tokens.forward(input_ids))
+
+    def forward_embeds(self, inputs_embeds: torch.Tensor) -> torch.Tensor:
+        """Run the decoder stack on precomputed input embeddings.
+
+        Used by multimodal models (e.g. LLaVA) that splice vision features into
+        the token-embedding sequence before the decoder layers.
+        """
+        x = inputs_embeds
         residual: torch.Tensor | None = None
         for layer in self.layers.op_list:
             x, residual = layer.forward(x, residual)

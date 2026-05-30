@@ -79,6 +79,9 @@ class Batch:
     padded_reqs: List[Req] = field(init=False)
     # this field should be set by attention backend
     attn_metadata: BaseAttnMetadata = field(init=False)
+    # multimodal: image pixel values for this (prefill) batch, [num_images, C, H, W]
+    # on device; None for text-only and decode batches.
+    pixel_values: torch.Tensor | None = field(default=None, init=False)
 
     @property
     def is_prefill(self) -> bool:
