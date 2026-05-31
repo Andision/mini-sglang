@@ -18,7 +18,13 @@ from minisgl.message import (
     UserMsg,
     UserReply,
 )
-from minisgl.utils import ZmqPullQueue, ZmqPushQueue, init_logger, load_tokenizer
+from minisgl.utils import (
+    ZmqPullQueue,
+    ZmqPushQueue,
+    cached_load_hf_config,
+    init_logger,
+    load_tokenizer,
+)
 
 
 def _unwrap_msg(msg: BaseTokenizerMsg) -> List[BaseTokenizerMsg]:
@@ -50,7 +56,17 @@ def tokenize_worker(
     from .detokenize import DetokenizeManager
     from .tokenize import TokenizeManager
 
-    tokenize_manager = TokenizeManager(tokenizer)
+    # Multimodal checkpoints (config has a vision_config) get an AutoProcessor for
+    # image preprocessing + placeholder expansion; text-only models stay tokenizer-only.
+    processor = None
+    config = cached_load_hf_config(tokenizer_path)
+    if getattr(config, "vision_config", None) is not None:
+        from transformers import AutoProcessor
+
+        processor = AutoProcessor.from_pretrained(tokenizer_path)
+        logger.info("Loaded multimodal AutoProcessor")
+
+    tokenize_manager = TokenizeManager(tokenizer, processor)
     detokenize_manager = DetokenizeManager(tokenizer)
 
     if ack_queue is not None:
@@ -90,10 +106,11 @@ def tokenize_worker(
                     data=[
                         UserMsg(
                             uid=msg.uid,
-                            input_ids=t,
+                            input_ids=ids,
                             sampling_params=msg.sampling_params,
+                            pixel_values=pixel_values,
                         )
-                        for msg, t in zip(tokenize_msg, tensors, strict=True)
+                        for msg, (ids, pixel_values) in zip(tokenize_msg, tensors, strict=True)
                     ]
                 )
                 if len(batch_output.data) == 1:

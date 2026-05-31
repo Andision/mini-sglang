@@ -34,6 +34,8 @@ class Req:
     uid: int
     sampling_params: SamplingParams
     cache_handle: BaseCacheHandle
+    # multimodal: CPU float tensor [num_images, C, H, W] carried to prefill; None otherwise.
+    pixel_values: torch.Tensor | None = None
 
     def __post_init__(self) -> None:
         assert self.input_ids.is_cpu

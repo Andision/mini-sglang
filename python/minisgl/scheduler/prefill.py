@@ -72,6 +72,11 @@ class PrefillAdder:
         remain_len = pending_req.input_len - cached_len
         chunk_size = min(self.token_budget, remain_len)
         is_chunked = chunk_size < remain_len
+        # MVP: an image's placeholder span must be encoded in a single prefill, so
+        # we do not split image requests across chunks (see VLM notes).
+        assert not (
+            is_chunked and pending_req.pixel_values is not None
+        ), "chunked prefill of image requests is not supported yet"
         CLS = ChunkedReq if is_chunked else Req
         self.token_budget -= chunk_size
         self.reserved_size += remain_len + pending_req.output_len
@@ -87,6 +92,7 @@ class PrefillAdder:
             uid=pending_req.uid,
             cache_handle=cache_handle,
             sampling_params=pending_req.sampling_params,
+            pixel_values=pending_req.pixel_values,
         )
 
     def try_add_one(self, pending_req: PendingReq) -> Req | None:
@@ -121,7 +127,9 @@ class PrefillManager:
     pending_list: List[PendingReq] = field(default_factory=list)
 
     def add_one_req(self, req: UserMsg) -> None:
-        self.pending_list.append(PendingReq(req.uid, req.input_ids, req.sampling_params))
+        self.pending_list.append(
+            PendingReq(req.uid, req.input_ids, req.sampling_params, pixel_values=req.pixel_values)
+        )
 
     def schedule_next_batch(self, prefill_budget: int) -> Batch | None:
         if len(self.pending_list) == 0:

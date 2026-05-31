@@ -204,6 +204,17 @@ class Scheduler(SchedulerIOMixin):
     def _prepare_batch(self, batch: Batch) -> ForwardInput:
         self.engine.graph_runner.pad_batch(batch)
         self.cache_manager.allocate_paged(batch.reqs)
+        if batch.is_prefill:
+            # Gather image pixel_values for reqs entering their initial prefill
+            # (cached_len == 0) and hand them to the model on the batch. Decode
+            # batches and text-only prefills leave pixel_values as None.
+            pvs = [
+                r.pixel_values
+                for r in batch.reqs
+                if r.pixel_values is not None and r.cached_len == 0
+            ]
+            if pvs:
+                batch.pixel_values = torch.cat(pvs).to(self.device, self.engine.dtype)
         batch.positions = _make_positions(batch, self.device)
         input_mapping = _make_input_tuple(batch, self.device)
         write_mapping = _make_write_tuple(batch, self.device)
