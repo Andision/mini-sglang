@@ -5,6 +5,7 @@ import io
 
 from minisgl.tokenizer.tokenize import (
     _extract_image_urls,
+    _flatten_text_parts,
     _load_image,
     _to_hf_conversation,
 )
@@ -78,3 +79,22 @@ def test_load_image_data_uri():
     raw_b64 = _png_data_uri((5, 9)).split(",", 1)[1]
     img2 = _load_image(raw_b64)
     assert img2.size == (5, 9)
+
+
+@call_if_main()
+def test_flatten_text_parts():
+    # text-only content-parts (no image) collapse to a single string so plain
+    # chat templates (which expect string content) don't choke on a list.
+    msgs = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "hello "},
+                {"type": "text", "text": "world"},
+            ],
+        },
+        {"role": "system", "content": "be terse"},  # plain string preserved
+    ]
+    flat = _flatten_text_parts(msgs)
+    assert flat[0] == {"role": "user", "content": "hello world"}
+    assert flat[1] == {"role": "system", "content": "be terse"}
