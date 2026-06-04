@@ -49,6 +49,29 @@ def _to_hf_conversation(text: List[Dict]) -> List[Dict]:
     return hf_messages
 
 
+def _flatten_text_parts(text: List[Dict]) -> List[Dict]:
+    """Collapse OpenAI text content-parts into a single string for text-only chat.
+
+    A message ``content`` may be a list of parts (e.g. ``[{"type": "text",
+    "text": "..."}]``) even with no image. Plain chat templates expect string
+    content, so join the text parts; messages whose content is already a string
+    are passed through unchanged.
+    """
+    out: List[Dict] = []
+    for message in text:
+        content = message.get("content")
+        if isinstance(content, list):
+            joined = "".join(
+                part.get("text", "")
+                for part in content
+                if isinstance(part, dict) and part.get("type") == "text"
+            )
+            out.append({**message, "content": joined})
+        else:
+            out.append(message)
+    return out
+
+
 def _load_image(ref: str):
     from PIL import Image
 
@@ -74,7 +97,7 @@ class TokenizeManager:
     def _tokenize_text(self, text: str | List[Dict]) -> torch.Tensor:
         if isinstance(text, list):
             prompt = self.tokenizer.apply_chat_template(
-                text, tokenize=False, add_generation_prompt=True
+                _flatten_text_parts(text), tokenize=False, add_generation_prompt=True
             )
             assert isinstance(prompt, str)
         else:

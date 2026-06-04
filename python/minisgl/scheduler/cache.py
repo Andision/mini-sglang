@@ -27,6 +27,13 @@ class CacheManager:
     def match_req(self, req: PendingReq) -> MatchResult:
         input_len = req.input_len
         assert input_len > 0, "Input length must be greater than 0."
+        if req.disable_prefix_cache:
+            # Bypass the prefix cache: match an empty prefix so cached_len == 0 on
+            # any backend (radix _tree_walk on empty input returns the root; naive
+            # ignores the input). Avoids radix collisions on shared multimodal
+            # placeholder ids and stale-KV reuse. The returned root handle is never
+            # dereferenced via get_matched_indices() because cached_len == 0.
+            return self.prefix_cache.match_prefix(req.input_ids[:0])
         return self.prefix_cache.match_prefix(req.input_ids[: input_len - 1])
 
     @property
@@ -64,9 +71,20 @@ class CacheManager:
         # [cached_len, new_handle.cached_len)       This part is newly inserted into the prefix cache.
         # [new_handle.cached_len, req.cached_len)   This part is tailing part that can not inserted into the prefix cache.
         #                                           We should free it if the request has finished.
-        insert_ids = req.input_ids[: req.cached_len]
-        page_indices = self.page_table[req.table_idx, : req.cached_len]
         old_handle = req.cache_handle
+        page_indices = self.page_table[req.table_idx, : req.cached_len]
+        if req.disable_prefix_cache:
+            # This req never entered the prefix cache (see match_req); its KV pages
+            # are private to it, owned by nothing in the tree. old_handle is the
+            # empty/root handle.
+            assert old_handle.cached_len == 0
+            self.unlock(old_handle)  # no-op for the root handle; mirrors the path below
+            if finished:
+                # Nothing is owned by the cache: free all of this req's pages.
+                self._free(page_indices)
+            # finished=False: the req keeps decoding from these pages -> free nothing.
+            return
+        insert_ids = req.input_ids[: req.cached_len]
         cached_len, new_handle = self.prefix_cache.insert_prefix(insert_ids, page_indices)
         # unlock until all operations on handle is done
         self.unlock(old_handle)

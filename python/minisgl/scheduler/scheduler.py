@@ -181,6 +181,15 @@ class Scheduler(SchedulerIOMixin):
                     f"Input sequence length {input_len} exceeds {max_seq_len}, "
                     f"request {msg.uid} is dropped."
                 )
+            if msg.pixel_values is not None and input_len > self.prefill_budget:
+                # Image reqs can't be chunk-prefilled, so the whole prompt must fit
+                # in one prefill batch. Reject (rather than defer forever) when it
+                # cannot — otherwise the scheduler would re-defer it every round.
+                return logger.warning_rank0(
+                    f"Image request {msg.uid} prompt length {input_len} exceeds the "
+                    f"prefill budget {self.prefill_budget} and cannot be chunk-prefilled; "
+                    f"request is dropped."
+                )
             if msg.sampling_params.max_tokens > max_output_len:
                 msg.sampling_params.max_tokens = max_output_len
                 logger.warning_rank0(
@@ -205,14 +214,16 @@ class Scheduler(SchedulerIOMixin):
         self.engine.graph_runner.pad_batch(batch)
         self.cache_manager.allocate_paged(batch.reqs)
         if batch.is_prefill:
-            # Gather image pixel_values for reqs entering their initial prefill
-            # (cached_len == 0) and hand them to the model on the batch. Decode
+            # Gather image pixel_values and hand them to the model on the batch.
+            # Image reqs bypass the prefix cache, so they always do a full
+            # single-chunk prefill (cached_len == 0); gate purely on pixel_values
+            # so a stray cache hit can never silently drop the image. Decode
             # batches and text-only prefills leave pixel_values as None.
-            pvs = [
-                r.pixel_values
-                for r in batch.reqs
-                if r.pixel_values is not None and r.cached_len == 0
-            ]
+            pvs = []
+            for r in batch.reqs:
+                if r.pixel_values is not None:
+                    assert r.cached_len == 0, "image request was unexpectedly prefix-cached"
+                    pvs.append(r.pixel_values)
             if pvs:
                 batch.pixel_values = torch.cat(pvs).to(self.device, self.engine.dtype)
         batch.positions = _make_positions(batch, self.device)

@@ -17,6 +17,7 @@ class PendingReq:
     input_ids: torch.Tensor
     sampling_params: SamplingParams
     pixel_values: torch.Tensor | None = None
+    disable_prefix_cache: bool = False
     chunked_req: ChunkedReq | None = None
 
     @property

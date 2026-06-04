@@ -93,6 +93,7 @@ class PrefillAdder:
             cache_handle=cache_handle,
             sampling_params=pending_req.sampling_params,
             pixel_values=pending_req.pixel_values,
+            disable_prefix_cache=pending_req.disable_prefix_cache,
         )
 
     def try_add_one(self, pending_req: PendingReq) -> Req | None:
@@ -106,6 +107,14 @@ class PrefillAdder:
                 table_idx=chunked_req.table_idx,
                 cached_len=chunked_req.cached_len,
             )
+
+        # Image reqs are prefilled in a single chunk (chunked image prefill is
+        # unsupported). If the remaining budget can't cover the whole image prompt
+        # this round, defer to a later batch instead of allocating then asserting.
+        # Image reqs bypass the prefix cache, so input_len == remain_len here.
+        # Prompts that exceed a full prefill budget are rejected at ingestion.
+        if pending_req.pixel_values is not None and self.token_budget < pending_req.input_len:
+            return None
 
         if resource := self._try_allocate_one(pending_req):
             cache_handle, table_idx = resource
@@ -128,7 +137,15 @@ class PrefillManager:
 
     def add_one_req(self, req: UserMsg) -> None:
         self.pending_list.append(
-            PendingReq(req.uid, req.input_ids, req.sampling_params, pixel_values=req.pixel_values)
+            PendingReq(
+                req.uid,
+                req.input_ids,
+                req.sampling_params,
+                pixel_values=req.pixel_values,
+                # Image reqs bypass the prefix cache (radix keys only on token ids,
+                # so all image placeholders share one id and would collide).
+                disable_prefix_cache=req.pixel_values is not None,
+            )
         )
 
     def schedule_next_batch(self, prefill_budget: int) -> Batch | None:
