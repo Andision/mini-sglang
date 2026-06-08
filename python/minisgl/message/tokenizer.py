@@ -34,7 +34,10 @@ class DetokenizeMsg(BaseTokenizerMsg):
 @dataclass
 class TokenizeMsg(BaseTokenizerMsg):
     uid: int
-    text: str | List[Dict[str, str]]
+    # str for /generate; for chat completions a list of OpenAI messages whose
+    # ``content`` is either a str or a list of parts (text / image_url) -- the
+    # tokenizer worker loads any images and runs the multimodal processor.
+    text: str | List[Dict]
     sampling_params: SamplingParams
 
 

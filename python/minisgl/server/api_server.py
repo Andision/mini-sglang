@@ -5,7 +5,7 @@ import json
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Literal, Tuple
+from typing import Any, Callable, Dict, List, Literal, Tuple
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -58,7 +58,10 @@ class GenerateRequest(BaseModel):
 
 class Message(BaseModel):
     role: Literal["system", "user", "assistant"]
-    content: str
+    # str, or OpenAI multimodal content parts:
+    #   [{"type": "text", "text": ...},
+    #    {"type": "image_url", "image_url": {"url": "<http url | data:...;base64,...>"}}]
+    content: str | List[Dict[str, Any]]
 
 
 class OpenAICompletionRequest(BaseModel):
@@ -345,7 +348,6 @@ async def shell_completion(req: OpenAICompletionRequest):
         media_type="text/event-stream",
         background=BackgroundTask(lambda: _abort),
     )
-
 
 
 async def shell():

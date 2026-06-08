@@ -34,6 +34,8 @@ class UserMsg(BaseBackendMsg):
     uid: int
     input_ids: torch.Tensor  # CPU 1D int32 tensor
     sampling_params: SamplingParams
+    # multimodal: CPU float tensor [num_images, C, H, W]; None for text-only.
+    pixel_values: torch.Tensor | None = None
 
 
 @dataclass

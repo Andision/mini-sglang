@@ -34,6 +34,12 @@ class Req:
     uid: int
     sampling_params: SamplingParams
     cache_handle: BaseCacheHandle
+    # multimodal: CPU float tensor [num_images, C, H, W] carried to prefill; None otherwise.
+    pixel_values: torch.Tensor | None = None
+    # When True this req neither matches nor inserts into the prefix cache. Set
+    # once at ingestion (e.g. for multimodal reqs, whose image placeholder ids
+    # would otherwise collide in the radix tree); never recomputed afterwards.
+    disable_prefix_cache: bool = False
 
     def __post_init__(self) -> None:
         assert self.input_ids.is_cpu
@@ -79,6 +85,9 @@ class Batch:
     padded_reqs: List[Req] = field(init=False)
     # this field should be set by attention backend
     attn_metadata: BaseAttnMetadata = field(init=False)
+    # multimodal: image pixel values for this (prefill) batch, [num_images, C, H, W]
+    # on device; None for text-only and decode batches.
+    pixel_values: torch.Tensor | None = field(default=None, init=False)
 
     @property
     def is_prefill(self) -> bool:

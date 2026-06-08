@@ -76,9 +76,14 @@ def load_weight(model_path: str, device: torch.device) -> Iterator[Tuple[str, to
     """Streaming weight loader. Yields (name, tensor) pairs already sharded, merged,
     and on device. Peak CPU memory: one full tensor + a small merge buffer."""
     from .config import ModelConfig
+    from .register import MULTIMODAL_ARCHS, select_architecture
 
     model_folder = download_hf_weight(model_path)
     config = ModelConfig.from_hf(cached_load_hf_config(model_path))
+    # Keep vision_tower/projector weights only when the selected model class
+    # actually consumes them (i.e. we load as a VLM, not as text-only).
+    selected_arch = select_architecture(config.routing_architectures, config.architectures[0])
+    keep_vision = selected_arch in MULTIMODAL_ARCHS
     files = glob.glob(f"{model_folder}/*.safetensors")
     files = [f for f in files if not f.endswith("consolidated.safetensors")] or files
     tp_info = get_tp_info()
@@ -89,8 +94,12 @@ def load_weight(model_path: str, device: torch.device) -> Iterator[Tuple[str, to
     for file in tqdm(files, desc="Loading weights", disable=not tp_info.is_primary()):
         with safetensors.safe_open(file, framework="pt", device=str(device)) as f:
             for name in f.keys():
-                # Strip multimodal wrapper prefix, skip vision/projector weights
+                # Vision tower / projector: either route them verbatim to the
+                # VLM model class (replicated on every TP rank, no sharding or
+                # qkv/gate_up merging), or skip them when loading as text-only.
                 if name.startswith(("vision_tower.", "multi_modal_projector.")):
+                    if keep_vision:
+                        yield name, f.get_tensor(name)
                     continue
                 raw = f.get_tensor(name)
                 name = name.removeprefix("language_model.")
