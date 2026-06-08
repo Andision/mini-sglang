@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Literal, Tuple
 
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from minisgl.core import SamplingParams
 from minisgl.env import ENV
@@ -133,24 +133,30 @@ class FrontendManager:
 
     async def wait_for_ack(self, uid: int):
         event = self.event_map[uid]
+        try:
+            while True:
+                await event.wait()
+                event.clear()
 
-        while True:
-            await event.wait()
-            event.clear()
-
-            pending = self.ack_map[uid]
-            self.ack_map[uid] = []
-            ack = None
-            for ack in pending:
-                yield ack
-            if ack and ack.finished:
-                break
-
-        del self.ack_map[uid]
-        del self.event_map[uid]
+                pending = self.ack_map[uid]
+                self.ack_map[uid] = []
+                ack = None
+                for ack in pending:
+                    yield ack
+                if ack and ack.finished:
+                    break
+        finally:
+            # Always clean up, even if the consumer breaks out of its loop or
+            # raises (e.g. on an error ack) before the generator exhausts.
+            # Otherwise per-uid state leaks on every request.
+            self.ack_map.pop(uid, None)
+            self.event_map.pop(uid, None)
 
     async def stream_generate(self, uid: int):
         async for ack in self.wait_for_ack(uid):
+            if ack.error is not None:
+                yield f"data: {json.dumps({'error': ack.error})}\n".encode()
+                break
             yield f"data: {ack.incremental_output}\n".encode()
             if ack.finished:
                 break
@@ -160,6 +166,15 @@ class FrontendManager:
     async def stream_chat_completions(self, uid: int):
         first_chunk = True
         async for ack in self.wait_for_ack(uid):
+            if ack.error is not None:
+                err_chunk = {
+                    "id": f"cmpl-{uid}",
+                    "object": "text_completion.chunk",
+                    "error": {"message": ack.error, "type": "invalid_request_error"},
+                }
+                yield f"data: {json.dumps(err_chunk)}\n\n".encode()
+                yield b"data: [DONE]\n\n"
+                return
             delta = {}
             if first_chunk:
                 delta["role"] = "assistant"
@@ -286,6 +301,8 @@ async def v1_completions(req: OpenAICompletionRequest, request: Request):
     # Non-streaming: collect all chunks and return a single JSON response
     full_content = ""
     async for ack in state.wait_for_ack(uid):
+        if ack.error is not None:
+            raise HTTPException(status_code=400, detail=ack.error)
         full_content += ack.incremental_output
         if ack.finished:
             break
@@ -345,7 +362,6 @@ async def shell_completion(req: OpenAICompletionRequest):
         media_type="text/event-stream",
         background=BackgroundTask(lambda: _abort),
     )
-
 
 
 async def shell():

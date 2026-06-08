@@ -29,6 +29,10 @@ class DetokenizeMsg(BaseTokenizerMsg):
     uid: int
     next_token: int
     finished: bool
+    # When set, this is a terminal rejection (no real token: next_token is a
+    # sentinel that consumers must ignore, and finished is True). Carries a
+    # human-readable reason for the frontend to surface as an error.
+    error: str | None = None
 
 
 @dataclass

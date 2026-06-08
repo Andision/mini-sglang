@@ -23,6 +23,7 @@ class RequestStatus:
     uid: int
     input_ids: List[int]
     output_ids: List[int]
+    error: str | None = None
 
 
 class LLM(Scheduler):
@@ -71,6 +72,10 @@ class LLM(Scheduler):
     def offline_send_result(self, reply: List[DetokenizeMsg]) -> None:
         for msg in reply:
             status = self.status_map[msg.uid]
+            if msg.error is not None:
+                # rejected request (e.g. prompt too long): no token to append.
+                status.error = msg.error
+                continue
             if not (msg.finished and msg.next_token == self.eos_token_id):
                 status.output_ids.append(msg.next_token)
 
@@ -93,6 +98,9 @@ class LLM(Scheduler):
         results: List[Dict[str, str | List[int]]] = []
         for i in range(len(prompts)):
             status = self.status_map[i]
+            if status.error is not None:
+                results.append({"text": "", "token_ids": [], "error": status.error})
+                continue
             output_text = self.tokenizer.decode(status.output_ids)
             results.append({"text": output_text, "token_ids": status.output_ids})
         return results

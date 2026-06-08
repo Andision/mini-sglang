@@ -76,6 +76,7 @@ def tokenize_worker(
                             uid=msg.uid,
                             incremental_output=reply,
                             finished=msg.finished,
+                            error=msg.error,
                         )
                         for msg, reply in zip(detokenize_msg, replies, strict=True)
                     ]
