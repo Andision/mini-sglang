@@ -27,3 +27,6 @@ class UserReply(BaseFrontendMsg):
     uid: int
     incremental_output: str
     finished: bool
+    # Set when the request was rejected (e.g. prompt too long); the frontend
+    # surfaces it as an error instead of an empty success.
+    error: str | None = None

@@ -80,7 +80,10 @@ class DetokenizeManager:
                     sent_offset=0,
                 )
             s = self.decode_map[msg.uid]
-            if not (msg.finished and msg.next_token == self.eos_token_id):
+            # error messages carry no real token (next_token is a sentinel); skip
+            # the append so it never reaches batch_decode. They still produce one
+            # "" result below and clean up decode_map on `finished`.
+            if msg.error is None and not (msg.finished and msg.next_token == self.eos_token_id):
                 s.decoded_ids.append(msg.next_token)
             read_ids.append(s.decoded_ids[s.surr_offset :])
             surr_ids.append(s.decoded_ids[s.surr_offset : s.read_offset])

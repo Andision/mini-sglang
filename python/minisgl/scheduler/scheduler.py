@@ -177,9 +177,9 @@ class Scheduler(SchedulerIOMixin):
             input_len, max_seq_len = len(msg.input_ids), self.engine.max_seq_len
             max_output_len = max_seq_len - input_len
             if max_output_len <= 0:
-                return logger.warning_rank0(
-                    f"Input sequence length {input_len} exceeds {max_seq_len}, "
-                    f"request {msg.uid} is dropped."
+                return self._reject_req(
+                    msg.uid,
+                    f"Input sequence length {input_len} exceeds the maximum {max_seq_len}.",
                 )
             if msg.sampling_params.max_tokens > max_output_len:
                 msg.sampling_params.max_tokens = max_output_len
@@ -196,6 +196,12 @@ class Scheduler(SchedulerIOMixin):
         else:
             logger.error(f"Unknown message type: {type(msg)}")
             raise NotImplementedError
+
+    def _reject_req(self, uid: int, reason: str) -> None:
+        """Terminate a request dropped before scheduling, so the frontend gets an
+        error reply instead of hanging forever on the never-sent result."""
+        logger.warning_rank0(f"Request {uid} rejected: {reason}")
+        self.send_result([DetokenizeMsg(uid=uid, next_token=-1, finished=True, error=reason)])
 
     def _free_req_resources(self, req: Req) -> None:
         self.table_manager.free(req.table_idx)
