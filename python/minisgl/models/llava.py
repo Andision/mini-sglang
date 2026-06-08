@@ -41,6 +41,40 @@ class LlavaMultiModalProjector(nn.Module):
         return self.linear_2(self.act(self.linear_1(image_features)))
 
 
+def _scatter_image_features(
+    inputs_embeds: torch.Tensor,
+    input_ids: torch.Tensor,
+    image_features: torch.Tensor,
+    reqs: list,
+    image_token_index: int,
+) -> torch.Tensor:
+    """Place each image request's features onto ITS OWN ``<image>`` positions.
+
+    ``input_ids`` is the per-request extend tokens concatenated in ``reqs`` order,
+    and ``image_features`` (P tokens per image) was gathered in the same order.
+    Scoping the scatter per request means a text-only request that happens to
+    carry literal ``<image>`` tokens (``image_token_index``) keeps its ordinary
+    embeddings instead of inflating the placeholder count and crashing a mixed
+    batch. Mutates and returns ``inputs_embeds``.
+    """
+    feat_off = 0
+    tok_off = 0
+    for req in reqs:
+        n = req.extend_len
+        if req.pixel_values is not None:
+            local = input_ids[tok_off : tok_off + n] == image_token_index
+            idx = torch.nonzero(local, as_tuple=True)[0] + tok_off
+            inputs_embeds[idx] = image_features[feat_off : feat_off + idx.numel()].to(
+                inputs_embeds.dtype
+            )
+            feat_off += idx.numel()
+        tok_off += n
+    assert feat_off == image_features.shape[0], (
+        f"consumed image features ({feat_off}) != produced ({image_features.shape[0]})"
+    )
+    return inputs_embeds
+
+
 class LlavaForConditionalGeneration(BaseLLMModel):
     """LLaVA-1.5 (e.g. ``llava-hf/llava-1.5-7b-hf``).
 
@@ -152,14 +186,13 @@ class LlavaForConditionalGeneration(BaseLLMModel):
         pixel_values = batch.pixel_values
         if pixel_values is not None and pixel_values.numel() > 0:
             image_features = self._encode_images(pixel_values)
-            mask = input_ids == self._image_token_index
-            num_placeholders = int(mask.sum().item())
-            assert num_placeholders == image_features.shape[0], (
-                f"image-token count ({num_placeholders}) != image features "
-                f"({image_features.shape[0]})"
+            inputs_embeds = _scatter_image_features(
+                inputs_embeds.clone(),
+                input_ids,
+                image_features,
+                batch.reqs,
+                self._image_token_index,
             )
-            inputs_embeds = inputs_embeds.clone()
-            inputs_embeds[mask] = image_features.to(inputs_embeds.dtype)
 
         hidden = self.model.forward_embeds(inputs_embeds)
         return self.lm_head.forward(hidden)
